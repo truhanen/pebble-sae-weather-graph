@@ -17,8 +17,8 @@ data service for locations in Scandinavia, with
 [Open-Meteo](https://open-meteo.com) as a fallback for other locations.
 
 Displayed data includes temperature, precipitation, wind speed and direction,
-cloud cover, UV index, relative humidity, and sun conditions (golden hour,
-darkness, sunrise/sunset ticks).
+cloud cover, UV index, relative humidity, air pressure, and sun conditions
+(golden hour, darkness, sunrise/sunset ticks).
 
 ### Configuration
 

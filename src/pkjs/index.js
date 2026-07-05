@@ -60,6 +60,7 @@ var clay = new Clay(clayConfig, function() {
       ['SHOW_HUMIDITY_Z1',     'SHOW_HUMIDITY_Z5',     'Relative humidity'],
       ['SHOW_WIND_Z1',         'SHOW_WIND_Z5',         'Wind'],
       ['SHOW_UV_Z1',           'SHOW_UV_Z5',           'UV index'],
+      ['SHOW_PRESSURE_Z1',     'SHOW_PRESSURE_Z5',     'Air pressure'],
       ['SHOW_GOLDEN_HOUR_Z1',  'SHOW_GOLDEN_HOUR_Z5',  'Golden hour'],
       ['SHOW_DARKNESS_Z1',     'SHOW_DARKNESS_Z5',     'Darkness'],
       ['SHOW_SUNRISE_SUNSET_Z1',    'SHOW_SUNRISE_SUNSET_Z5',    'Sunrise & sunset ticks']
@@ -227,7 +228,7 @@ var DEBUG_COORDS = null;  /* set to an object to use test coordinates */
 var FMI_WFS_BASE = 'https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0' +
   '&request=getFeature' +
   '&storedquery_id=fmi::forecast::edited::weather::scandinavia::point::timevaluepair' +
-  '&parameters=Temperature,Precipitation1h,WindSpeedMS,WindDirection,HourlyMaximumGust,TotalCloudCover,Humidity,WeatherSymbol3&timestep=60';
+  '&parameters=Temperature,Precipitation1h,WindSpeedMS,WindDirection,HourlyMaximumGust,TotalCloudCover,Humidity,Pressure,WeatherSymbol3&timestep=60';
 
 var pendingFetch = false;
 
@@ -288,6 +289,24 @@ function weatherSymbol3ToIndicatorFmi(code) {
       (code >= 81 && code <= 83))    /* sleet */
     return 1;
   return 0;
+}
+
+/* Packs pressure series as uint16 little-endian hPa*10, 0xFFFF = NaN */
+function packPressureByteArray(pressureRaw, count) {
+  var pressureByteArray = [];
+  var nonNaN = 0;
+  for (var i = 0; i < count; i++) {
+    var p = pressureRaw ? pressureRaw[i] : null;
+    var p10 = (p === null || p === undefined || isNaN(p)) ? 0xFFFF : Math.round(p * 10);
+    if (p10 !== 0xFFFF) {
+      nonNaN++;
+      if (p10 < 0) p10 = 0;
+      if (p10 > 0xFFFE) p10 = 0xFFFE;
+    }
+    pressureByteArray.push(p10 & 0xFF);
+    pressureByteArray.push((p10 >> 8) & 0xFF);
+  }
+  return { bytes: pressureByteArray, nonNaN: nonNaN };
 }
 
 /* Returns 0/1/2 for normal/golden/dark, or 100+min for sunrise golden,
@@ -524,7 +543,7 @@ function fetchOpenMeteo(lat, lon, fallbackName, presetIndex) {
   var url = 'https://api.open-meteo.com/v1/forecast' +
     '?latitude=' + lat.toFixed(4) +
     '&longitude=' + lon.toFixed(4) +
-    '&hourly=temperature_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,uv_index,relative_humidity_2m' +
+    '&hourly=temperature_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,uv_index,relative_humidity_2m,surface_pressure' +
     '&wind_speed_unit=ms' +
     '&timeformat=unixtime' +
     '&forecast_days=9' +
@@ -608,6 +627,7 @@ function parseAndSendOpenMeteo(json, startTime, fallbackName, presetIndex) {
   var cloudRaw = h.cloud_cover;
   var uvRaw    = h.uv_index;
   var humRawOM = h.relative_humidity_2m;
+  var pressureRaw = h.surface_pressure;
 
   /* Find index of startTime (yesterday midnight local = UTC midnight - offset) */
   var startSec = startTime.getTime() / 1000;
@@ -651,6 +671,7 @@ function parseAndSendOpenMeteo(json, startTime, fallbackName, presetIndex) {
     var hv = humRawOM ? humRawOM[idx] : null;
     humByteArrayOM.push((hv === null || hv === undefined || isNaN(hv)) ? 255 : Math.min(100, Math.max(0, Math.round(hv))));
   }
+  var pressurePacked = packPressureByteArray(pressureRaw ? pressureRaw.slice(startIdx, startIdx + temperatures.length) : null, temperatures.length);
 
   if (temperatures.length === 0) { console.log('Open-Meteo: empty temperatures'); sendStatus(2); return; }
 
@@ -703,6 +724,7 @@ function parseAndSendOpenMeteo(json, startTime, fallbackName, presetIndex) {
   if (nonNaNUV > 0)    { msg.UV_INDEX       = uvByteArray; }
   var nonNaNHumOM = humByteArrayOM.filter(function(v) { return v !== 255; }).length;
   if (nonNaNHumOM > 0) { msg.RELATIVE_HUMIDITY = humByteArrayOM; }
+  if (pressurePacked.nonNaN > 0) { msg.PRESSURE = pressurePacked.bytes; }
   var nonZeroInd = wcodeByteArray.filter(function(v) { return v > 0; }).length;
   if (DEBUG_WEATHER_IND) debugInjectWeatherInd(precipByteArray, wcodeByteArray);
   if (nonZeroInd > 0 || DEBUG_WEATHER_IND)  { msg.WEATHER_INDICATOR = wcodeByteArray; }
@@ -739,6 +761,7 @@ function parseAndSend(xml, startTime, lat, lon, fallbackName, presetIndex) {
   var wgustRaw  = extractSeries(xml, 'HourlyMaximumGust');
   var cloudRaw  = extractSeries(xml, 'TotalCloudCover');
   var humRaw    = extractSeries(xml, 'Humidity');
+  var pressureRaw = extractSeries(xml, 'Pressure');
   var wcodeRaw  = extractSeries(xml, 'WeatherSymbol3');
 
   // Truncate temperatures at first NaN
@@ -800,6 +823,8 @@ function parseAndSend(xml, startTime, lat, lon, fallbackName, presetIndex) {
     var h = (i < humRaw.length && !isNaN(humRaw[i])) ? humRaw[i] : NaN;
     humByteArray.push(isNaN(h) ? 255 : Math.min(100, Math.max(0, Math.round(h))));
   }
+
+  var pressurePacked = packPressureByteArray(pressureRaw, temperatures.length);
 
   // Weather indicator: 0=none, 1=snow/sleet, 2=lightning
   var weatherIndArray = [];
@@ -865,6 +890,7 @@ function parseAndSend(xml, startTime, lat, lon, fallbackName, presetIndex) {
   msg.SUN_BOUNDARY_MIN = sunBminArray;
   var nonNaNHum = humByteArray.filter(function(v) { return v !== 255; }).length;
   if (nonNaNHum > 0)   { msg.RELATIVE_HUMIDITY = humByteArray; }
+  if (pressurePacked.nonNaN > 0) { msg.PRESSURE = pressurePacked.bytes; }
   var nonZeroInd = weatherIndArray.filter(function(v) { return v > 0; }).length;
   if (DEBUG_WEATHER_IND) debugInjectWeatherInd(precipByteArray, weatherIndArray);
   if (nonZeroInd > 0 || DEBUG_WEATHER_IND) { msg.WEATHER_INDICATOR = weatherIndArray; }

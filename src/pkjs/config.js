@@ -36,6 +36,18 @@ module.exports = [
   },
   {
     "type": "select",
+    "messageKey": "PRESSURE_UNIT",
+    "defaultValue": 0,
+    "label": "Air pressure",
+    "options": [
+      { "label": "hPa", "value": 0 },
+      { "label": "inHg", "value": 1 },
+      { "label": "mmHg", "value": 2 },
+      { "label": "bar", "value": 3 }
+    ]
+  },
+  {
+    "type": "select",
     "messageKey": "DATE_FORMAT",
     "defaultValue": 0,
     "label": "Date",
@@ -128,6 +140,18 @@ module.exports = [
     "type": "toggle",
     "messageKey": "SHOW_UV_Z5",
     "label": "UV index (5 days)",
+    "defaultValue": false
+  },
+  {
+    "type": "toggle",
+    "messageKey": "SHOW_PRESSURE_Z1",
+    "label": "Air pressure (1 day)",
+    "defaultValue": false
+  },
+  {
+    "type": "toggle",
+    "messageKey": "SHOW_PRESSURE_Z5",
+    "label": "Air pressure (5 days)",
     "defaultValue": false
   },
   {

@@ -77,7 +77,11 @@
       "CACHE_MAX_AGE_HOURS",
       "STARTUP_VIEW",
       "IDLE_EXIT_SEC",
-      "CFG_OPEN"
+      "CFG_OPEN",
+      "PRESSURE",
+      "PRESSURE_UNIT",
+      "SHOW_PRESSURE_Z1",
+      "SHOW_PRESSURE_Z5"
     ],
     "resources": {
       "media": [

@@ -15,12 +15,15 @@ typedef struct {
   int temp_unit;         /* 0=Celsius, 1=Fahrenheit */
   int wind_unit;         /* 0=m/s, 1=km/h, 2=mph */
   int precip_unit;       /* 0=mm, 1=inch */
+  int pressure_unit;     /* 0=hPa, 1=inHg, 2=mmHg, 3=bar */
   uint8_t show_cloud_z1;
   uint8_t show_cloud_z5;
   uint8_t show_precip_z1;
   uint8_t show_precip_z5;
   uint8_t show_humidity_z1;
   uint8_t show_humidity_z5;
+  uint8_t show_pressure_z1;
+  uint8_t show_pressure_z5;
   uint8_t show_wind_z1;
   uint8_t show_wind_z5;
   uint8_t show_uv_z1;
@@ -39,16 +42,17 @@ typedef struct {
   int startup_view;      /* 0=1-day, 1=5-day, 2=last_viewed */
 } AppSettings;
 
-#define SETTINGS_VERSION 7
+#define SETTINGS_VERSION 8
 #define LAST_VIEW_KEY 90  /* persist last zoom state (outside cache key range) */
 #define IDLE_EXIT_KEY 91  /* idle auto-exit seconds (outside cache key range) */
 
 static AppSettings s_settings = {
   .version = SETTINGS_VERSION,
-  .temp_unit = 0, .wind_unit = 0, .precip_unit = 0,
+  .temp_unit = 0, .wind_unit = 0, .precip_unit = 0, .pressure_unit = 0,
   .show_cloud_z1 = 1, .show_cloud_z5 = 1,
   .show_precip_z1 = 1, .show_precip_z5 = 1,
   .show_humidity_z1 = 0, .show_humidity_z5 = 0,
+  .show_pressure_z1 = 0, .show_pressure_z5 = 0,
   .show_wind_z1 = 1, .show_wind_z5 = 1,
   .show_uv_z1 = 0, .show_uv_z5 = 0,
   .show_weather_ind_z1 = 1, .show_weather_ind_z5 = 1,
@@ -105,6 +109,7 @@ static uint8_t    s_sun_bmin[MAX_TEMPS];    /* boundary minute encoding */
 static int        s_sun_bmin_count     = 0;
 static uint8_t    s_uv[MAX_TEMPS];          /* 0-16, 255=NaN */
 static uint8_t    s_humidity[MAX_TEMPS];    /* 0-100%, 255=NaN */
+static uint16_t   s_pressure_x10[MAX_TEMPS]; /* hPa*10, 0xFFFF=NaN */
 static int        s_temp_count       = 0;
 static int        s_precip_count     = 0;
 static int        s_wind_count       = 0;
@@ -113,6 +118,7 @@ static int        s_cloud_count      = 0;
 static int        s_sun_count        = 0;
 static int        s_uv_count         = 0;
 static int        s_humidity_count   = 0;
+static int        s_pressure_count   = 0;
 static int        s_current_idx      = 0;
 static int        s_current_min      = 0;
 static int        s_local_start_h    = 0;
@@ -271,15 +277,15 @@ static int prv_initial_scroll_offset(void) {
 
 /* ---------- forecast cache (persisted per preset slot) ---------- */
 
-#define CACHE_KEY_BASE      10
-#define CACHE_KEYS_PER_SLOT 12
+#define CACHE_KEY_BASE      200  /* new range; avoids overlap with legacy 12-key slot layout */
+#define CACHE_KEYS_PER_SLOT 14
 #define NUM_CACHE_SLOTS     6   /* 0=GPS, 1-5=presets */
 
 typedef struct __attribute__((packed)) {
   uint32_t timestamp;
   int16_t  temp_count, precip_count, wind_count, wind_gust_count;
   int16_t  cloud_count, sun_count, sun_bmin_count;
-  int16_t  uv_count, humidity_count, weather_ind_count;
+  int16_t  uv_count, humidity_count, weather_ind_count, pressure_count;
   int8_t   local_start_h, local_start_wday, local_start_day, local_start_mon;
   int16_t  current_idx;
   uint8_t  current_min;
@@ -301,6 +307,7 @@ static void prv_save_cache(int preset) {
     .uv_count          = (int16_t)s_uv_count,
     .humidity_count    = (int16_t)s_humidity_count,
     .weather_ind_count = (int16_t)s_weather_ind_count,
+    .pressure_count    = (int16_t)s_pressure_count,
     .local_start_h     = (int8_t)s_local_start_h,
     .local_start_wday  = (int8_t)s_local_start_wday,
     .local_start_day   = (int8_t)s_local_start_day,
@@ -308,6 +315,15 @@ static void prv_save_cache(int preset) {
     .current_idx       = (int16_t)s_current_idx,
     .current_min       = (uint8_t)s_current_min,
   };
+  uint8_t pressure_lo[MAX_TEMPS];
+  uint8_t pressure_hi[MAX_TEMPS];
+  for (int i = s_pressure_count; i < MAX_TEMPS; i++) {
+    s_pressure_x10[i] = 0xFFFF;
+  }
+  for (int i = 0; i < MAX_TEMPS; i++) {
+    pressure_lo[i] = (uint8_t)(s_pressure_x10[i] & 0xFF);
+    pressure_hi[i] = (uint8_t)(s_pressure_x10[i] >> 8);
+  }
   snprintf(meta.location, sizeof(meta.location), "%s", s_location);
   persist_write_data(base + 0,  &meta,         sizeof(meta));
   persist_write_data(base + 1,  s_temps,       MAX_TEMPS);
@@ -321,12 +337,14 @@ static void prv_save_cache(int preset) {
   persist_write_data(base + 9,  s_sun_bmin,    MAX_TEMPS);
   persist_write_data(base + 10, s_uv,          MAX_TEMPS);
   persist_write_data(base + 11, s_humidity,    MAX_TEMPS);
+  persist_write_data(base + 12, pressure_lo,   MAX_TEMPS);
+  persist_write_data(base + 13, pressure_hi,   MAX_TEMPS);
 }
 
 static bool prv_load_cache(int preset) {
   if (preset < 0 || preset >= NUM_CACHE_SLOTS) return false;
   int base = CACHE_KEY_BASE + preset * CACHE_KEYS_PER_SLOT;
-  CacheMetadata meta;
+  CacheMetadata meta = {0};
   if (persist_read_data(base + 0, &meta, sizeof(meta)) != (int)sizeof(meta)) return false;
   time_t age = (time_t)time(NULL) - (time_t)meta.timestamp;
   if (age < 0 || age > (time_t)(s_settings.cache_max_age_hours * 3600.0f)) return false;
@@ -341,6 +359,18 @@ static bool prv_load_cache(int preset) {
   persist_read_data(base + 9,  s_sun_bmin,    MAX_TEMPS);
   persist_read_data(base + 10, s_uv,          MAX_TEMPS);
   persist_read_data(base + 11, s_humidity,    MAX_TEMPS);
+  for (int i = 0; i < MAX_TEMPS; i++) s_pressure_x10[i] = 0xFFFF;
+  int pressure_lo_size = persist_get_size(base + 12);
+  int pressure_hi_size = persist_get_size(base + 13);
+  if (pressure_lo_size == MAX_TEMPS && pressure_hi_size == MAX_TEMPS) {
+    uint8_t pressure_lo[MAX_TEMPS];
+    uint8_t pressure_hi[MAX_TEMPS];
+    persist_read_data(base + 12, pressure_lo, MAX_TEMPS);
+    persist_read_data(base + 13, pressure_hi, MAX_TEMPS);
+    for (int i = 0; i < MAX_TEMPS; i++) {
+      s_pressure_x10[i] = (uint16_t)pressure_lo[i] | ((uint16_t)pressure_hi[i] << 8);
+    }
+  }
   s_temp_count        = meta.temp_count;
   s_precip_count      = meta.precip_count;
   s_wind_count        = meta.wind_count;
@@ -351,6 +381,12 @@ static bool prv_load_cache(int preset) {
   s_uv_count          = meta.uv_count;
   s_humidity_count    = meta.humidity_count;
   s_weather_ind_count = meta.weather_ind_count;
+  if (meta.pressure_count > 0 && meta.pressure_count <= MAX_TEMPS &&
+      pressure_lo_size == MAX_TEMPS && pressure_hi_size == MAX_TEMPS) {
+    s_pressure_count = meta.pressure_count;
+  } else {
+    s_pressure_count = 0;
+  }
   s_local_start_h     = meta.local_start_h;
   s_local_start_wday  = meta.local_start_wday;
   s_local_start_day   = meta.local_start_day;
@@ -416,6 +452,13 @@ static void prv_inbox_received(DictionaryIterator *iter, void *ctx) {
     prv_save_settings();
     layer_mark_dirty(s_graph_layer);
   }
+  Tuple *pru_t = dict_find(iter, MESSAGE_KEY_PRESSURE_UNIT);
+  if (pru_t) {
+    s_settings.pressure_unit = (pru_t->type == TUPLE_CSTRING)
+      ? atoi(pru_t->value->cstring) : (int)pru_t->value->int32;
+    prv_save_settings();
+    layer_mark_dirty(s_graph_layer);
+  }
 
 #define HANDLE_TOGGLE(key, field) do { \
   Tuple *_t = dict_find(iter, MESSAGE_KEY_##key); \
@@ -434,6 +477,8 @@ static void prv_inbox_received(DictionaryIterator *iter, void *ctx) {
   HANDLE_TOGGLE(SHOW_WEATHER_IND_Z5,  show_weather_ind_z5);
   HANDLE_TOGGLE(SHOW_HUMIDITY_Z1,     show_humidity_z1);
   HANDLE_TOGGLE(SHOW_HUMIDITY_Z5,     show_humidity_z5);
+  HANDLE_TOGGLE(SHOW_PRESSURE_Z1,     show_pressure_z1);
+  HANDLE_TOGGLE(SHOW_PRESSURE_Z5,     show_pressure_z5);
   HANDLE_TOGGLE(SHOW_WIND_Z1,         show_wind_z1);
   HANDLE_TOGGLE(SHOW_WIND_Z5,         show_wind_z5);
   HANDLE_TOGGLE(SHOW_UV_Z1,           show_uv_z1);
@@ -548,11 +593,13 @@ static void prv_inbox_received(DictionaryIterator *iter, void *ctx) {
     s_sun_count = 0;
     s_sun_bmin_count = 0;
     s_humidity_count = 0;
+    s_pressure_count = 0;
 
     Tuple *temps_t  = dict_find(iter, MESSAGE_KEY_TEMPERATURES);
     Tuple *precip_t = dict_find(iter, MESSAGE_KEY_PRECIPITATION);
     Tuple *wspd_t   = dict_find(iter, MESSAGE_KEY_WIND_SPEED);
     Tuple *wdir_t   = dict_find(iter, MESSAGE_KEY_WIND_DIRECTION);
+    Tuple *pressure_t = dict_find(iter, MESSAGE_KEY_PRESSURE);
     Tuple *idx_t    = dict_find(iter, MESSAGE_KEY_CURRENT_INDEX);
     Tuple *sh_t     = dict_find(iter, MESSAGE_KEY_LOCAL_START_HOUR);
     Tuple *wd_t     = dict_find(iter, MESSAGE_KEY_LOCAL_START_WEEKDAY);
@@ -581,6 +628,17 @@ static void prv_inbox_received(DictionaryIterator *iter, void *ctx) {
       if (n > s_wind_count) s_wind_count = n;
       const uint8_t *raw = (const uint8_t *)wdir_t->value->data;
       for (int i = 0; i < n; i++) s_wind_dir[i] = raw[i];
+    }
+    if (pressure_t && pressure_t->type == TUPLE_BYTE_ARRAY) {
+      int n = ((int)pressure_t->length / 2) < MAX_TEMPS ? ((int)pressure_t->length / 2) : MAX_TEMPS;
+      s_pressure_count = n;
+      const uint8_t *raw = (const uint8_t *)pressure_t->value->data;
+      for (int i = 0; i < n; i++) {
+        s_pressure_x10[i] = (uint16_t)raw[i * 2] | ((uint16_t)raw[i * 2 + 1] << 8);
+      }
+      for (int i = n; i < MAX_TEMPS; i++) {
+        s_pressure_x10[i] = 0xFFFF;
+      }
     }
     Tuple *cloud_t = dict_find(iter, MESSAGE_KEY_CLOUD_COVER);
     if (cloud_t && cloud_t->type == TUPLE_BYTE_ARRAY) {
@@ -661,6 +719,39 @@ static int prv_wind_conv(int ms) {
   if (s_settings.wind_unit == 1) return ms * 36 / 10;   /* km/h */
   if (s_settings.wind_unit == 2) return ms * 2237 / 1000; /* mph */
   return ms;  /* m/s */
+}
+
+static const char *prv_pressure_unit_label(void) {
+  if (s_settings.pressure_unit == 1) return "inHg";
+  if (s_settings.pressure_unit == 2) return "mmHg";
+  if (s_settings.pressure_unit == 3) return "bar";
+  return "hPa";
+}
+
+static bool prv_pressure_valid(uint16_t pressure_x10_hpa) {
+  /* Accept broad Earth-level range: 300.0 .. 1200.0 hPa */
+  return pressure_x10_hpa != 0xFFFF && pressure_x10_hpa >= 3000 && pressure_x10_hpa <= 12000;
+}
+
+static void prv_fmt_pressure_value(char *buf, int sz, uint16_t pressure_x10_hpa) {
+  if (s_settings.pressure_unit == 1) {
+    /* inHg x100 ≈ hPa*10 * 0.295299830714 */
+    int inhg_x100 = ((int)pressure_x10_hpa * 2953 + 5000) / 10000;
+    snprintf(buf, sz, "%d.%02d", inhg_x100 / 100, inhg_x100 % 100);
+    return;
+  }
+  if (s_settings.pressure_unit == 2) {
+    /* mmHg x10 ≈ hPa*10 * 0.750061683 */
+    int mmhg_x10 = ((int)pressure_x10_hpa * 7501 + 5000) / 10000;
+    snprintf(buf, sz, "%d.%d", mmhg_x10 / 10, mmhg_x10 % 10);
+    return;
+  }
+  if (s_settings.pressure_unit == 3) {
+    /* bar = hPa / 1000 = hPa*10 / 10000 */
+    snprintf(buf, sz, "%d.%04d", pressure_x10_hpa / 10000, pressure_x10_hpa % 10000);
+    return;
+  }
+  snprintf(buf, sz, "%d.%d", pressure_x10_hpa / 10, pressure_x10_hpa % 10);
 }
 
 static const char *prv_compass(uint8_t dir_byte) {
@@ -1172,6 +1263,47 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
       GPoint(X(i + 1), YC(TC((int)s_temps[view_start + i + 1]))));
   }
 
+  /* ---- Air pressure curve (light gray, full graph area, no scale) ---- */
+  if (SHOW(pressure) && s_pressure_count > 1) {
+    int p_min = INT_MAX, p_max = INT_MIN;
+    const int pressure_bottom_y = y_high + (y_low - y_high) / 3; /* match humidity 100% level */
+    for (int i = 0; i < s_pressure_count; i++) {
+      uint16_t p = s_pressure_x10[i];
+      if (!prv_pressure_valid(p)) continue;
+      if ((int)p < p_min) p_min = p;
+      if ((int)p > p_max) p_max = p;
+    }
+    if (p_min != INT_MAX && p_max != INT_MIN) {
+      int p_range = p_max - p_min;
+      if (p_range < 10) p_range = 10;                 /* guard for flat data */
+      int p_pad = (p_range + 9) / 10;                 /* 10% */
+      if (p_pad < 1) p_pad = 1;
+      int p_low = p_min;                              /* min data at humidity 100% level */
+      int p_high = p_max + p_pad;
+      if (p_high <= p_low) p_high = p_low + 2;
+
+#define PRESSURE_Y(p) (pressure_bottom_y - ((int)(p) - p_low) * (pressure_bottom_y - gt) / (p_high - p_low))
+      graphics_context_set_stroke_color(ctx, GColorLightGray);
+      graphics_context_set_stroke_width(ctx, 2);
+      int prev_x = -1, prev_y = -1;
+      for (int i = 0; i < n; i++) {
+        int abs_i = view_start + i;
+        if (abs_i >= s_pressure_count) break;
+        uint16_t p = s_pressure_x10[abs_i];
+        if (!prv_pressure_valid(p)) { prev_x = prev_y = -1; continue; }
+        int cx = X(i);
+        int cy = PRESSURE_Y(p);
+        if (cy < gt) cy = gt;
+        if (cy > pressure_bottom_y) cy = pressure_bottom_y;
+        if (prev_x >= 0) {
+          graphics_draw_line(ctx, GPoint(prev_x, prev_y), GPoint(cx, cy));
+        }
+        prev_x = cx; prev_y = cy;
+      }
+#undef PRESSURE_Y
+    }
+  }
+
   /* ---- Relative humidity curve (blue, top half of graph area) ---- */
   if (SHOW(humidity) && s_humidity_count > 0) {
     const int hum_top_y = precip_top;            /* 0% = top of precip area */
@@ -1556,10 +1688,10 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
     GFont fp = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
     GFont ft = fonts_get_system_font(FONT_KEY_GOTHIC_09);   /* units only */
 
-    /* box(6) + gap(2) + value(36) + gap(2) + unit(26) = 72px total from px */
+    /* box(6) + gap(2) + value(36) + gap(2) + unit(26) = 74px total from px */
     const int c_bx = px + 4;
     const int c_vx = px + 13, c_vw = 36;                   /* left-aligned */
-    const int c_ux = px + 48, c_uw = 24;
+    const int c_ux = px + 48, c_uw = 26;
 
     int row = 0;
     const int row_h = 14;
@@ -1578,7 +1710,7 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
     GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL); \
   graphics_context_set_text_color(ctx, GColorBlack); \
   graphics_draw_text(ctx, unit_, ft, GRect(c_ux, _y + 2, c_uw, row_h), \
-    GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL); \
+    GTextOverflowModeFill, GTextAlignmentLeft, NULL); \
   row++; \
 } while(0)
 
@@ -1618,6 +1750,12 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
         unit = "mm";
       }
       PROW(val, unit, GColorVividCerulean);
+    }
+    /* Air pressure */
+    if (abs_i < s_pressure_count && prv_pressure_valid(s_pressure_x10[abs_i])) {
+      char val[12];
+      prv_fmt_pressure_value(val, sizeof(val), s_pressure_x10[abs_i]);
+      PROW(val, prv_pressure_unit_label(), GColorLightGray);
     }
     /* Humidity */
     if (abs_i < s_humidity_count && s_humidity[abs_i] != 255) {
@@ -1663,6 +1801,7 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
       char val[4]; snprintf(val, sizeof(val), "%d", (int)s_uv[abs_i]);
       PROW(val, "UVI", GColorOrange);
     }
+
     /* Sun rows — sunrise/sunset tick, golden hour range, darkness range */
     if (abs_i < s_sun_count) {
       uint8_t sc   = s_sun_cond[abs_i];
