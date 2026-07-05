@@ -1,5 +1,8 @@
 LOG_FILE := tmp/emulator.log
 
+include emulator_configuration_default.mk
+include emulator_configuration_all_enabled.mk
+
 # Inject --vnc if PEBBLE_VNC is set
 ifdef PEBBLE_VNC
 VNC := --vnc
@@ -51,3 +54,13 @@ create_screenshots:
 .PHONY: create_icon
 create_icon:
 	python3 scripts/generate_icon.py
+
+# Send default app configuration values to the running emulator app.
+
+.PHONY: send_emulator_configuration_default
+send_emulator_configuration_default:
+	pebble send-app-message --emulator=emery $(VNC) --int $(EMULATOR_CONFIG_INT_PAIRS_DEFAULT)
+
+.PHONY: send_emulator_configuration_all_enabled
+send_emulator_configuration_all_enabled:
+	pebble send-app-message --emulator=emery $(VNC) --int $(EMULATOR_CONFIG_INT_PAIRS_ALL_ENABLED)
