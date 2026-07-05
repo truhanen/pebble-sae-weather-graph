@@ -258,6 +258,17 @@ static void prv_compute_daily_stats(void) {
   }
 }
 
+static int prv_initial_scroll_offset(void) {
+  int lead_hours = (s_zoom_days == 1) ? 8 : 36;
+  int initial_offset = s_current_idx - lead_hours;
+  int view_count = (s_zoom_days == 1) ? 24 : (s_zoom_days * 24);
+  int max_scroll = s_temp_count - view_count;
+  if (max_scroll < 0) max_scroll = 0;
+  if (initial_offset < 0) initial_offset = 0;
+  if (initial_offset > max_scroll) initial_offset = max_scroll;
+  return initial_offset;
+}
+
 /* ---------- forecast cache (persisted per preset slot) ---------- */
 
 #define CACHE_KEY_BASE      10
@@ -353,8 +364,7 @@ static bool prv_load_cache(int preset) {
     s_current_min  = (int)((elapsed % 3600) / 60);
   }
   snprintf(s_location, sizeof(s_location), "%s", meta.location);
-  int initial_offset = s_current_idx - 36;
-  s_scroll_offset = (initial_offset > 0) ? initial_offset : 0;
+  s_scroll_offset = prv_initial_scroll_offset();
   s_scroll_target = s_scroll_offset;
   prv_compute_daily_stats();
   return true;
@@ -631,8 +641,7 @@ static void prv_inbox_received(DictionaryIterator *iter, void *ctx) {
     if (day_t) s_local_start_day = (int)day_t->value->int32;
     if (mon_t) s_local_start_mon = (int)mon_t->value->int32;
     if (loc_t) snprintf(s_location, sizeof(s_location), "%s", loc_t->value->cstring);
-    int initial_offset = s_current_idx - 36;
-    s_scroll_offset = (initial_offset > 0) ? initial_offset : 0;
+    s_scroll_offset = prv_initial_scroll_offset();
     s_scroll_target = s_scroll_offset;
     prv_compute_daily_stats();
     prv_save_cache(s_selected_preset);
