@@ -4,6 +4,8 @@
 Outputs:
   resources/launcher_icon.png          - 25x25, Pebble palette, indexed PNG
   resources/launcher_icon_preview.png  - 250x250 nearest-pixel preview
+  resources/launcher_icon_80.png       - 80x80 app store icon
+  resources/launcher_icon_144.png      - 144x144 app store icon
 """
 import os
 import sys
@@ -70,6 +72,15 @@ d.line([p2b, p3], fill=RED, width=2)
 preview = img.resize((W * 10, H * 10), Image.NEAREST)
 preview.save("resources/launcher_icon_preview.png")
 print("Preview saved: resources/launcher_icon_preview.png")
+
+# ── Save app store icon sizes ─────────────────────────────────────────────────
+icon_80 = img.resize((80, 80), Image.NEAREST)
+icon_80.save("resources/launcher_icon_80.png")
+print("Icon saved:    resources/launcher_icon_80.png  (80×80)")
+
+icon_144 = img.resize((144, 144), Image.NEAREST)
+icon_144.save("resources/launcher_icon_144.png")
+print("Icon saved:    resources/launcher_icon_144.png (144×144)")
 
 # ── Save 25×25 indexed PNG with Pebble palette ────────────────────────────────
 # Index 0 is the transparency placeholder — a colour not used in the image.
