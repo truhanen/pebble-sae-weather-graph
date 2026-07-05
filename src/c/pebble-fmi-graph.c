@@ -189,6 +189,13 @@ static void idle_reset(void) {  /* arm or reschedule */
   else              s_idle_timer = app_timer_register(s_idle_timeout_sec * 1000, idle_fire, NULL);
 }
 
+/* Use interaction-triggered backlight so the OS applies user/ambient policy.
+   Keep light requests explicit per input path to avoid repeated calls on drags. */
+static void prv_note_user_interaction(bool trigger_light) {
+  idle_reset();
+  if (trigger_light) light_enable_interaction();
+}
+
 /* Type-tolerant seconds reader: default Clay auto-send delivers a select as a
    string. Hand-rolled digit loop — never atoi/strtol (not exported by Core fw). */
 static int idle_read_seconds(Tuple *t) {
@@ -693,7 +700,7 @@ static void prv_fmt_hdr(char *buf, int sz, const char *day, int h24) {
 }
 
 static void prv_touch_handler(const TouchEvent *event, void *ctx) {
-  idle_reset();  /* touching/dragging the graph is active use */
+  prv_note_user_interaction(event->type == TouchEvent_Touchdown);
   if (s_status != STATUS_READY || s_temp_count < 2) return;
 
   GRect bounds = layer_get_bounds(s_graph_layer);
@@ -1889,7 +1896,7 @@ static void prv_start_zoom_anim(int vc_target) {
 /* ---------- click handlers ---------- */
 
 static void prv_select_click(ClickRecognizerRef r, void *ctx) {
-  idle_reset();
+  prv_note_user_interaction(true);
   s_zoom_days = (s_zoom_days == 1) ? 5 : 1;
   int vc_target = s_zoom_days * 24;
   /* Fix the data index at 1/4 screen width */
@@ -1898,7 +1905,7 @@ static void prv_select_click(ClickRecognizerRef r, void *ctx) {
 }
 
 static void prv_down_click(ClickRecognizerRef r, void *ctx) {
-  idle_reset();
+  prv_note_user_interaction(true);
   int step = (s_zoom_days == 1) ? 6 : 24;
   int view_count = (s_zoom_days == 1) ? 24 : (s_zoom_days * 24);
   int max_scroll = s_temp_count - view_count;
@@ -1909,7 +1916,7 @@ static void prv_down_click(ClickRecognizerRef r, void *ctx) {
 }
 
 static void prv_up_click(ClickRecognizerRef r, void *ctx) {
-  idle_reset();
+  prv_note_user_interaction(true);
   int step = (s_zoom_days == 1) ? 6 : 24;
   int target = s_scroll_target - step;
   if (target < 0) target = 0;
@@ -1930,7 +1937,7 @@ static int              s_loc_menu_indices[MAX_MENU_ROWS]; /* maps row → prese
 
 
 static void prv_loc_menu_select(int index, void *ctx) {
-  idle_reset();
+  prv_note_user_interaction(true);
   s_selected_preset = s_loc_menu_indices[index];
   window_stack_pop(true);
   s_status = STATUS_LOADING;
@@ -1990,7 +1997,7 @@ static void prv_loc_menu_window_unload(Window *window) {
 }
 
 static void prv_open_loc_menu(ClickRecognizerRef r, void *ctx) {
-  idle_reset();
+  prv_note_user_interaction(true);
   if (s_loc_menu_window) return;  /* already open */
   s_loc_menu_window = window_create();
   window_set_window_handlers(s_loc_menu_window, (WindowHandlers){
