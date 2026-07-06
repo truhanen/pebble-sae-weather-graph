@@ -373,18 +373,139 @@ function getPresetNames() {
   } catch(e) { return ['','','','','']; }
 }
 
-function sendPresetNames() {
-  var names = getPresetNames();
-  var msg = {};
-  for (var i = 0; i < 5; i++) {
-    if (names[i]) msg['PRESET_NAME_' + (i + 1)] = names[i].substring(0, 32);
+function getDefaultClaySettings() {
+  var defaults = {};
+  clayConfig.forEach(function(item) {
+    if (item && item.messageKey !== undefined && item.defaultValue !== undefined) {
+      defaults[item.messageKey] = item.defaultValue;
+    }
+  });
+  return defaults;
+}
+
+function getClaySettingsWithDefaults() {
+  var stored = {};
+  try {
+    stored = JSON.parse(localStorage.getItem('clay-settings')) || {};
+  } catch (e) {
+    stored = {};
   }
-  if (Object.keys(msg).length > 0) {
-    Pebble.sendAppMessage(msg,
-      function() { console.log('Preset names sent'); },
-      function(e) { console.log('Preset names send error: ' + JSON.stringify(e)); }
-    );
+  var defaults = getDefaultClaySettings();
+  var merged = {};
+  Object.keys(defaults).forEach(function(key) { merged[key] = defaults[key]; });
+  Object.keys(stored).forEach(function(key) { merged[key] = stored[key]; });
+  return merged;
+}
+
+function normalizeSettingValue(key, value) {
+  if (key.indexOf('SHOW_') === 0) return value ? 1 : 0;
+  if (key === 'TEMP_UNIT' || key === 'WIND_UNIT' || key === 'PRECIP_UNIT' ||
+      key === 'PRESSURE_UNIT' || key === 'TIME_FORMAT' || key === 'DATE_FORMAT' ||
+      key === 'STARTUP_VIEW' || key === 'IDLE_EXIT_SEC') return parseInt(value, 10) || 0;
+  if (key === 'CACHE_MAX_AGE_HOURS') return String(value);
+  if (key.indexOf('PRESET_NAME_') === 0) return String(value || '').substring(0, 32);
+  return value;
+}
+
+function estimateTupleBytes(key, value) {
+  var valueBytes = (typeof value === 'string') ? (value.length + 1) : 4;
+  return key.length + valueBytes + 8;
+}
+
+function buildSettingsSyncBatches(settings) {
+  var keys = [
+    'TEMP_UNIT', 'WIND_UNIT', 'PRECIP_UNIT', 'PRESSURE_UNIT',
+    'TIME_FORMAT', 'DATE_FORMAT', 'STARTUP_VIEW', 'IDLE_EXIT_SEC', 'CACHE_MAX_AGE_HOURS',
+    'SHOW_CLOUD_Z1', 'SHOW_CLOUD_Z5', 'SHOW_PRECIP_Z1', 'SHOW_PRECIP_Z5',
+    'SHOW_WEATHER_IND_Z1', 'SHOW_WEATHER_IND_Z5', 'SHOW_HUMIDITY_Z1', 'SHOW_HUMIDITY_Z5',
+    'SHOW_WIND_Z1', 'SHOW_WIND_Z5', 'SHOW_UV_Z1', 'SHOW_UV_Z5',
+    'SHOW_SUNRISE_SUNSET_Z1', 'SHOW_SUNRISE_SUNSET_Z5',
+    'SHOW_GOLDEN_HOUR_Z1', 'SHOW_GOLDEN_HOUR_Z5',
+    'SHOW_DARKNESS_Z1', 'SHOW_DARKNESS_Z5',
+    'SHOW_PRESSURE_Z1', 'SHOW_PRESSURE_Z5',
+    'PRESET_NAME_1', 'PRESET_NAME_2', 'PRESET_NAME_3', 'PRESET_NAME_4', 'PRESET_NAME_5'
+  ];
+
+  var maxBatchBytes = 140;
+  var batches = [];
+  var current = {};
+  var currentBytes = 0;
+
+  keys.forEach(function(key) {
+    var value = normalizeSettingValue(key, settings[key]);
+    var tupleBytes = estimateTupleBytes(key, value);
+    if (currentBytes > 0 && currentBytes + tupleBytes > maxBatchBytes) {
+      batches.push(current);
+      current = {};
+      currentBytes = 0;
+    }
+    current[key] = value;
+    currentBytes += tupleBytes;
+  });
+
+  if (currentBytes > 0) batches.push(current);
+  return batches;
+}
+
+function sendMessageWithRetry(msg, attempt, onDone) {
+  Pebble.sendAppMessage(
+    msg,
+    function() { onDone(true); },
+    function(err) {
+      if (attempt >= 3) {
+        console.log('Settings sync message failed after retries: ' + JSON.stringify(err));
+        onDone(false);
+        return;
+      }
+      var delayMs = 200 * attempt;
+      setTimeout(function() {
+        sendMessageWithRetry(msg, attempt + 1, onDone);
+      }, delayMs);
+    }
+  );
+}
+
+var settingsSyncInFlight = false;
+var settingsSyncPending = false;
+
+function runSettingsSync(reason) {
+  settingsSyncInFlight = true;
+  var batches = buildSettingsSyncBatches(getClaySettingsWithDefaults());
+  var index = 0;
+
+  function sendNext() {
+    if (index >= batches.length) {
+      console.log('Settings sync complete (' + reason + '), batches=' + batches.length);
+      settingsSyncInFlight = false;
+      if (settingsSyncPending) {
+        settingsSyncPending = false;
+        runSettingsSync('queued');
+      }
+      return;
+    }
+    var msg = batches[index++];
+    sendMessageWithRetry(msg, 1, function(ok) {
+      if (!ok) {
+        settingsSyncInFlight = false;
+        if (settingsSyncPending) {
+          settingsSyncPending = false;
+          runSettingsSync('queued-after-failure');
+        }
+        return;
+      }
+      sendNext();
+    });
   }
+
+  sendNext();
+}
+
+function requestSettingsSync(reason) {
+  if (settingsSyncInFlight) {
+    settingsSyncPending = true;
+    return;
+  }
+  runSettingsSync(reason);
 }
 
 function geocodeAndFetch(name, presetIndex) {
@@ -430,7 +551,7 @@ function getTempUnit() {
 
 Pebble.addEventListener('ready', function () {
   console.log('PebbleKit JS ready');
-  sendPresetNames();
+  requestSettingsSync('ready');
   fetchForecast();
 });
 
@@ -448,6 +569,7 @@ Pebble.addEventListener('webviewclosed', function () {
 
 Pebble.addEventListener('appmessage', function (e) {
   if (e.payload.REQUEST_DATA !== undefined) {
+    requestSettingsSync('request_data');
     var preset = e.payload.SELECTED_PRESET;
     pendingFetch = false;  /* explicit watch request always overrides in-progress fetch */
     fetchForecast(typeof preset === 'number' ? preset : 0);
