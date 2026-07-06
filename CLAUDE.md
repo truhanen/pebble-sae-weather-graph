@@ -89,8 +89,3 @@ pebble emu-button click up --repeat 3 --interval 100
 - Use `click` for normal navigation and selection
 - Use `click --duration 2000` for long press (e.g., back button to exit)
 - Use `--repeat` to scroll through menus instead of multiple commands
-- After making UI changes, take a screenshot to verify the result
-
-## AI Code Review Guidelines
-
-- Once you think you've fulfilled the user's request, ask yourself if you see any issues with the current screenshot, and if there are any differences between the screenshot and the reference image or the user's description. If so, fix them.
