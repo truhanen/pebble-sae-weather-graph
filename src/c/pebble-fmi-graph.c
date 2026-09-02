@@ -977,8 +977,10 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
       int idx = (th - view_start_h + 24) % 24;
       if (idx >= n) continue;
       int tx = X(idx);
+      graphics_context_set_stroke_width(ctx, th == 0 ? 2 : 1);  /* emphasize day boundary */
       graphics_draw_line(ctx, GPoint(tx, precip_top), GPoint(tx, h));
     }
+    graphics_context_set_stroke_width(ctx, 1);
   } else {
     int first_midnight_abs = (24 - s_local_start_h) % 24;
     for (int k = 0; ; k++) {
