@@ -45,6 +45,8 @@ typedef struct {
 #define SETTINGS_VERSION 8
 #define LAST_VIEW_KEY 90  /* persist last zoom state (outside cache key range) */
 #define IDLE_EXIT_KEY 91  /* idle auto-exit seconds (outside cache key range) */
+#define LOC_LIST_KEY  92  /* the phone's weather locations (names + id hashes) */
+#define SELECTED_LOC_KEY 93 /* id hash of the selected location */
 
 static AppSettings s_settings = {
   .version = SETTINGS_VERSION,
@@ -89,7 +91,10 @@ static void prv_save_settings(void) {
 
 /* ---------- state ---------- */
 
-typedef enum { STATUS_LOADING, STATUS_READY, STATUS_ERROR } AppStatus;
+/* Values match STATUS in messages from the phone. */
+typedef enum {
+  STATUS_LOADING, STATUS_READY, STATUS_ERROR, STATUS_NO_PERMISSION, STATUS_NO_DATA
+} AppStatus;
 
 static Window    *s_window;
 static Layer     *s_graph_layer;
@@ -126,8 +131,15 @@ static int        s_local_start_wday = 0;  /* JS getDay(): 0=Sun */
 static int        s_local_start_day  = 1;  /* day of month */
 static int        s_local_start_mon  = 1;  /* month 1-12 */
 static char       s_location[33]     = "";
-static char       s_preset_names[5][33] = {"","","","",""};
-static int        s_selected_preset  = 0;  /* 0=GPS, 1-5=preset */
+/* The phone's weather locations, in its order; ids are hashes of the plugins' instance ids. */
+#define MAX_LOCATIONS 6
+typedef struct {
+  int32_t  count;
+  uint32_t ids[MAX_LOCATIONS];
+  char     names[MAX_LOCATIONS][33];
+} LocationList;
+static LocationList s_locs           = { .count = 0 };
+static uint32_t   s_selected_loc     = 0;  /* id hash of the selected location, 0 = phone decides */
 static int        s_zoom_days        = 5;  /* 1 or 5 */
 static int        s_view_count       = 120; /* animated: current view width in hours */
 static Animation *s_zoom_anim        = NULL;
@@ -275,13 +287,16 @@ static int prv_initial_scroll_offset(void) {
   return initial_offset;
 }
 
-/* ---------- forecast cache (persisted per preset slot) ---------- */
+/* ---------- forecast cache (persisted per location) ---------- */
 
-#define CACHE_KEY_BASE      200  /* new range; avoids overlap with legacy 12-key slot layout */
+#define CACHE_KEY_BASE      300  /* per-location slots; 200-283 held the old per-preset layout */
+#define LEGACY_CACHE_FIRST  200
+#define LEGACY_CACHE_LAST   283
 #define CACHE_KEYS_PER_SLOT 14
-#define NUM_CACHE_SLOTS     6   /* 0=GPS, 1-5=presets */
+#define NUM_CACHE_SLOTS     MAX_LOCATIONS
 
 typedef struct __attribute__((packed)) {
+  uint32_t loc_id;     /* id hash of the location this slot holds */
   uint32_t timestamp;
   int16_t  temp_count, precip_count, wind_count, wind_gust_count;
   int16_t  cloud_count, sun_count, sun_bmin_count;
@@ -292,10 +307,29 @@ typedef struct __attribute__((packed)) {
   char     location[33];
 } CacheMetadata; /* ~65 bytes */
 
-static void prv_save_cache(int preset) {
-  if (preset < 0 || preset >= NUM_CACHE_SLOTS) return;
-  int base = CACHE_KEY_BASE + preset * CACHE_KEYS_PER_SLOT;
+/* The cache slot holding [loc_id], or -1. With [for_write], an empty or the oldest slot instead. */
+static int prv_cache_slot(uint32_t loc_id, bool for_write) {
+  int empty = -1, oldest = 0;
+  uint32_t oldest_time = UINT32_MAX;
+  for (int slot = 0; slot < NUM_CACHE_SLOTS; slot++) {
+    CacheMetadata meta;
+    int base = CACHE_KEY_BASE + slot * CACHE_KEYS_PER_SLOT;
+    if (persist_read_data(base + 0, &meta, sizeof(meta)) != (int)sizeof(meta)) {
+      if (empty < 0) empty = slot;
+      continue;
+    }
+    if (meta.loc_id == loc_id) return slot;
+    if (meta.timestamp < oldest_time) { oldest_time = meta.timestamp; oldest = slot; }
+  }
+  if (!for_write) return -1;
+  return empty >= 0 ? empty : oldest;
+}
+
+static void prv_save_cache(uint32_t loc_id) {
+  if (loc_id == 0) return;
+  int base = CACHE_KEY_BASE + prv_cache_slot(loc_id, true) * CACHE_KEYS_PER_SLOT;
   CacheMetadata meta = {
+    .loc_id            = loc_id,
     .timestamp         = (uint32_t)time(NULL),
     .temp_count        = (int16_t)s_temp_count,
     .precip_count      = (int16_t)s_precip_count,
@@ -341,9 +375,11 @@ static void prv_save_cache(int preset) {
   persist_write_data(base + 13, pressure_hi,   MAX_TEMPS);
 }
 
-static bool prv_load_cache(int preset) {
-  if (preset < 0 || preset >= NUM_CACHE_SLOTS) return false;
-  int base = CACHE_KEY_BASE + preset * CACHE_KEYS_PER_SLOT;
+static bool prv_load_cache(uint32_t loc_id) {
+  if (loc_id == 0) return false;
+  int slot = prv_cache_slot(loc_id, false);
+  if (slot < 0) return false;
+  int base = CACHE_KEY_BASE + slot * CACHE_KEYS_PER_SLOT;
   CacheMetadata meta = {0};
   if (persist_read_data(base + 0, &meta, sizeof(meta)) != (int)sizeof(meta)) return false;
   time_t age = (time_t)time(NULL) - (time_t)meta.timestamp;
@@ -410,7 +446,7 @@ static void prv_request_data(void) {
   DictionaryIterator *iter;
   if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
   dict_write_int8(iter, MESSAGE_KEY_REQUEST_DATA, 1);
-  dict_write_int8(iter, MESSAGE_KEY_SELECTED_PRESET, (int8_t)s_selected_preset);
+  dict_write_uint32(iter, MESSAGE_KEY_SELECTED_LOC, s_selected_loc);
   app_message_outbox_send();
 }
 
@@ -419,6 +455,10 @@ static void prv_update_status_layer(void) {
   layer_set_hidden(text_layer_get_layer(s_status_layer), !show);
   if (s_status == STATUS_ERROR) {
     text_layer_set_text(s_status_layer, "Could not load\nforecast.");
+  } else if (s_status == STATUS_NO_PERMISSION) {
+    text_layer_set_text(s_status_layer, "Allow location in\nthe Pebble app.");
+  } else if (s_status == STATUS_NO_DATA) {
+    text_layer_set_text(s_status_layer, "No forecast for\nthis location.");
   } else {
     text_layer_set_text(s_status_layer, "Loading\nforecast...");
   }
@@ -554,33 +594,58 @@ static void prv_inbox_received(DictionaryIterator *iter, void *ctx) {
     else               idle_reset();    /* resume when config closes */
   }
 
-  /* Preset location names from JS */
-  {
-    uint32_t preset_keys[5] = {
-      MESSAGE_KEY_PRESET_NAME_1, MESSAGE_KEY_PRESET_NAME_2, MESSAGE_KEY_PRESET_NAME_3,
-      MESSAGE_KEY_PRESET_NAME_4, MESSAGE_KEY_PRESET_NAME_5
+  /* The phone's weather locations */
+  Tuple *lc_t = dict_find(iter, MESSAGE_KEY_LOC_COUNT);
+  if (lc_t) {
+    LocationList list = { .count = 0 };
+    int count = (int)lc_t->value->int32;
+    if (count < 0) count = 0;
+    if (count > MAX_LOCATIONS) count = MAX_LOCATIONS;
+    const uint32_t name_keys[MAX_LOCATIONS] = {
+      MESSAGE_KEY_LOC_NAME_0, MESSAGE_KEY_LOC_NAME_1, MESSAGE_KEY_LOC_NAME_2,
+      MESSAGE_KEY_LOC_NAME_3, MESSAGE_KEY_LOC_NAME_4, MESSAGE_KEY_LOC_NAME_5
     };
-    for (int pi = 0; pi < 5; pi++) {
-      Tuple *pt = dict_find(iter, preset_keys[pi]);
-      if (pt && pt->type == TUPLE_CSTRING) {
-        snprintf(s_preset_names[pi], sizeof(s_preset_names[pi]), "%s", pt->value->cstring);
-      }
+    const uint32_t id_keys[MAX_LOCATIONS] = {
+      MESSAGE_KEY_LOC_ID_0, MESSAGE_KEY_LOC_ID_1, MESSAGE_KEY_LOC_ID_2,
+      MESSAGE_KEY_LOC_ID_3, MESSAGE_KEY_LOC_ID_4, MESSAGE_KEY_LOC_ID_5
+    };
+    for (int i = 0; i < count; i++) {
+      Tuple *name_t = dict_find(iter, name_keys[i]);
+      Tuple *id_t   = dict_find(iter, id_keys[i]);
+      if (!name_t || name_t->type != TUPLE_CSTRING || !id_t) continue;
+      list.ids[list.count] = id_t->value->uint32;
+      snprintf(list.names[list.count], sizeof(list.names[0]), "%s", name_t->value->cstring);
+      list.count++;
     }
+    s_locs = list;
+    persist_write_data(LOC_LIST_KEY, &s_locs, sizeof(s_locs));
   }
-
-  /* UV index may arrive as a separate follow-up message (no STATUS) */
-  Tuple *uv_followup_t = dict_find(iter, MESSAGE_KEY_UV_INDEX);
-  if (uv_followup_t && uv_followup_t->type == TUPLE_BYTE_ARRAY && !dict_find(iter, MESSAGE_KEY_STATUS)) {
-    int n = (int)uv_followup_t->length < MAX_TEMPS ? (int)uv_followup_t->length : MAX_TEMPS;
-    s_uv_count = n;
-    const uint8_t *raw = (const uint8_t *)uv_followup_t->value->data;
-    for (int i = 0; i < n; i++) s_uv[i] = raw[i];
-    prv_save_cache(s_selected_preset);
+  /* The phone's choice of location, when the watch had none or its choice is gone */
+  Tuple *sel_t = dict_find(iter, MESSAGE_KEY_SELECTED_LOC);
+  if (sel_t && sel_t->value->uint32 != 0 && sel_t->value->uint32 != s_selected_loc) {
+    s_selected_loc = sel_t->value->uint32;
+    persist_write_int(SELECTED_LOC_KEY, (int32_t)s_selected_loc);
+    if (prv_load_cache(s_selected_loc)) {
+      s_status = STATUS_READY;
+    } else {
+      s_status = STATUS_LOADING;
+      s_temp_count = 0;
+    }
+    prv_update_status_layer();
     layer_mark_dirty(s_graph_layer);
   }
 
   Tuple *status_t = dict_find(iter, MESSAGE_KEY_STATUS);
   if (!status_t) return;
+
+  /* A forecast for another location than the selected one is stale: drop it */
+  Tuple *dl_t = dict_find(iter, MESSAGE_KEY_DATA_LOC);
+  uint32_t data_loc = dl_t ? dl_t->value->uint32 : 0;
+  if (data_loc != 0 && s_selected_loc != 0 && data_loc != s_selected_loc) return;
+  if (data_loc != 0 && s_selected_loc == 0) {
+    s_selected_loc = data_loc;
+    persist_write_int(SELECTED_LOC_KEY, (int32_t)s_selected_loc);
+  }
 
   s_status = (AppStatus)status_t->value->int32;
 
@@ -702,7 +767,7 @@ static void prv_inbox_received(DictionaryIterator *iter, void *ctx) {
     s_scroll_offset = prv_initial_scroll_offset();
     s_scroll_target = s_scroll_offset;
     prv_compute_daily_stats();
-    prv_save_cache(s_selected_preset);
+    prv_save_cache(s_selected_loc);
   }
 
   prv_update_status_layer();
@@ -1928,7 +1993,7 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
 
   /* Location label (centre-left, after temp) */
   graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, s_location[0] ? s_location : "FMI Forecast", f_small,
+  graphics_draw_text(ctx, s_location[0] ? s_location : "Weather", f_small,
                      GRect(0, -1, w, 14),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
@@ -2075,47 +2140,45 @@ static void prv_up_click(ClickRecognizerRef r, void *ctx) {
 
 /* ---------- location menu ---------- */
 
-#define MAX_MENU_ROWS 6  /* GPS + 5 presets */
+#define MAX_MENU_ROWS MAX_LOCATIONS
 
 static Window          *s_loc_menu_window = NULL;
 static SimpleMenuLayer *s_loc_menu_layer  = NULL;
 static SimpleMenuItem   s_loc_menu_items[MAX_MENU_ROWS];
 static SimpleMenuSection s_loc_menu_section;
 static int              s_loc_menu_count  = 0;
-static int              s_loc_menu_indices[MAX_MENU_ROWS]; /* maps row → preset idx (0=GPS) */
-
-
 
 static void prv_loc_menu_select(int index, void *ctx) {
   prv_note_user_interaction(true);
-  s_selected_preset = s_loc_menu_indices[index];
+  if (index < 0 || index >= s_locs.count) return;
   window_stack_pop(true);
-  s_status = STATUS_LOADING;
+  if (s_locs.ids[index] == s_selected_loc) return;
+  s_selected_loc = s_locs.ids[index];
+  persist_write_int(SELECTED_LOC_KEY, (int32_t)s_selected_loc);
+  if (prv_load_cache(s_selected_loc)) {
+    s_status = STATUS_READY;   /* show the cached forecast until the fresh one arrives */
+  } else {
+    s_status = STATUS_LOADING;
+    s_temp_count = 0;
+  }
   prv_update_status_layer();
+  layer_mark_dirty(s_graph_layer);
   prv_request_data();
 }
 
 static void prv_loc_menu_window_load(Window *window) {
   s_loc_menu_count = 0;
-
-  /* Row 0: GPS */
-  s_loc_menu_items[s_loc_menu_count] = (SimpleMenuItem){
-    .title = "GPS location",
-    .callback = prv_loc_menu_select,
-  };
-  s_loc_menu_indices[s_loc_menu_count] = 0;
-  s_loc_menu_count++;
-
-  /* Rows 1-5: configured presets */
-  for (int i = 0; i < 5; i++) {
-    if (s_preset_names[i][0] != '\0') {
-      s_loc_menu_items[s_loc_menu_count] = (SimpleMenuItem){
-        .title = s_preset_names[i],
-        .callback = prv_loc_menu_select,
-      };
-      s_loc_menu_indices[s_loc_menu_count] = i + 1;
-      s_loc_menu_count++;
-    }
+  for (int i = 0; i < s_locs.count && i < MAX_MENU_ROWS; i++) {
+    s_loc_menu_items[s_loc_menu_count++] = (SimpleMenuItem){
+      .title = s_locs.names[i],
+      .callback = prv_loc_menu_select,
+    };
+  }
+  if (s_loc_menu_count == 0) {
+    s_loc_menu_items[s_loc_menu_count++] = (SimpleMenuItem){
+      .title = "No locations",
+      .subtitle = "Add in the Pebble app",
+    };
   }
 
   s_loc_menu_section = (SimpleMenuSection){
@@ -2129,8 +2192,8 @@ static void prv_loc_menu_window_load(Window *window) {
   s_loc_menu_layer = simple_menu_layer_create(bounds, window, &s_loc_menu_section, 1, NULL);
 
   /* Highlight current selection */
-  for (int i = 0; i < s_loc_menu_count; i++) {
-    if (s_loc_menu_indices[i] == s_selected_preset) {
+  for (int i = 0; i < s_locs.count && i < MAX_MENU_ROWS; i++) {
+    if (s_locs.ids[i] == s_selected_loc) {
       menu_layer_set_selected_index(simple_menu_layer_get_menu_layer(s_loc_menu_layer),
                                     MenuIndex(0, i), MenuRowAlignCenter, false);
       break;
@@ -2248,7 +2311,17 @@ static void prv_init(void) {
   });
   window_stack_push(s_window, true);
 
-  if (prv_load_cache(s_selected_preset)) {
+  /* Drop the cache of the per-preset layout (versions before 2.0) */
+  for (uint32_t key = LEGACY_CACHE_FIRST; key <= LEGACY_CACHE_LAST; key++) {
+    if (persist_exists(key)) persist_delete(key);
+  }
+  if (persist_get_size(LOC_LIST_KEY) == (int)sizeof(s_locs)) {
+    persist_read_data(LOC_LIST_KEY, &s_locs, sizeof(s_locs));
+    if (s_locs.count < 0 || s_locs.count > MAX_LOCATIONS) s_locs.count = 0;
+  }
+  if (persist_exists(SELECTED_LOC_KEY)) s_selected_loc = (uint32_t)persist_read_int(SELECTED_LOC_KEY);
+
+  if (prv_load_cache(s_selected_loc)) {
     s_status = STATUS_READY;
     prv_update_status_layer();
     layer_mark_dirty(s_graph_layer);

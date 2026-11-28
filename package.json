@@ -68,12 +68,12 @@
       "SHOW_DARKNESS_Z5",
       "TIME_FORMAT",
       "DATE_FORMAT",
-      "PRESET_NAME_1",
-      "PRESET_NAME_2",
-      "PRESET_NAME_3",
-      "PRESET_NAME_4",
-      "PRESET_NAME_5",
-      "SELECTED_PRESET",
+      "LOC_NAME_0",
+      "LOC_NAME_1",
+      "LOC_NAME_2",
+      "LOC_NAME_3",
+      "LOC_NAME_4",
+      "SELECTED_LOC",
       "CACHE_MAX_AGE_HOURS",
       "STARTUP_VIEW",
       "IDLE_EXIT_SEC",
@@ -81,7 +81,16 @@
       "PRESSURE",
       "PRESSURE_UNIT",
       "SHOW_PRESSURE_Z1",
-      "SHOW_PRESSURE_Z5"
+      "SHOW_PRESSURE_Z5",
+      "LOC_NAME_5",
+      "LOC_ID_0",
+      "LOC_ID_1",
+      "LOC_ID_2",
+      "LOC_ID_3",
+      "LOC_ID_4",
+      "LOC_ID_5",
+      "LOC_COUNT",
+      "DATA_LOC"
     ],
     "resources": {
       "media": [
@@ -92,6 +101,114 @@
           "menuIcon": true
         }
       ]
+    },
+    "usesPermissions": [
+      {
+        "name": "Location",
+        "reason": "To show the forecast for your weather locations, including where you are",
+        "required": true
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "api.open-meteo.com"
+          ]
+        },
+        "reason": "To fill in forecast details your weather provider doesn't have, from Open-Meteo",
+        "required": true
+      }
+    ],
+    "plugin": {
+      "description": "Fills in what weather plugins leave out for Sae Weather Graph, for the user's weather locations: hourly weather from Open-Meteo (from yesterday, ten days ahead) and sun times worked out on the phone: sunrise and sunset, golden hour (sun between -4° and +6°) and darkness (sun below -18°).",
+      "script": "src/plugin/index.js",
+      "sources": [
+        {
+          "category": "sae",
+          "items": [
+            "location"
+          ],
+          "properties": {
+            "name": [
+              "shortText"
+            ],
+            "utc_offset": [
+              "numericValue"
+            ],
+            "hourly_temperature": [
+              "series.numericValue"
+            ],
+            "hourly_precipitation_amount": [
+              "series.numericValue"
+            ],
+            "hourly_wind_speed": [
+              "series.numericValue"
+            ],
+            "hourly_wind_gust": [
+              "series.numericValue"
+            ],
+            "hourly_wind_direction": [
+              "series.numericValue"
+            ],
+            "hourly_cloud_cover": [
+              "series.numericValue"
+            ],
+            "hourly_humidity": [
+              "series.numericValue"
+            ],
+            "hourly_pressure": [
+              "series.numericValue"
+            ],
+            "hourly_uv_index": [
+              "series.numericValue"
+            ],
+            "hourly_condition_code": [
+              "series.longText"
+            ],
+            "hourly_thunder": [
+              "series.boolean"
+            ],
+            "daily_sunrise": [
+              "series.timestamp"
+            ],
+            "daily_sunset": [
+              "series.timestamp"
+            ],
+            "daily_golden_morning_start": [
+              "series.timestamp"
+            ],
+            "daily_golden_morning_end": [
+              "series.timestamp"
+            ],
+            "daily_golden_evening_start": [
+              "series.timestamp"
+            ],
+            "daily_golden_evening_end": [
+              "series.timestamp"
+            ],
+            "daily_dark_start": [
+              "series.timestamp"
+            ],
+            "daily_dark_end": [
+              "series.timestamp"
+            ],
+            "daily_golden_at_start": [
+              "series.boolean"
+            ],
+            "daily_dark_at_start": [
+              "series.boolean"
+            ]
+          },
+          "supportsMultiple": true,
+          "callerPermissions": [
+            "Location"
+          ],
+          "suggestedRefreshIntervalSec": 1800
+        }
+      ]
     }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs"
   }
 }

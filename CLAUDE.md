@@ -17,7 +17,9 @@ specific commands, such as controlling the emulator or taking screenshots.
 
 ```
 src/c/           - C source files for the watchapp
-src/pkjs/        - PebbleKitJS files (currently empty)
+src/pkjs/        - PebbleKit JS: settings sync, reading weather plugins in tiers (weather.js, merge.js)
+src/plugin/      - The app's own plugin (sae/location): Open-Meteo gap filler and sun times
+test/            - Node tests (npm test)
 worker_src/c/    - Worker source files (optional, not present)
 resources/       - Images, fonts, and other resources (not present)
 ```

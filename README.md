@@ -12,16 +12,25 @@ The project uses _Makefile_ to define common build routines.
 
 ### Weather data
 
-Weather data is fetched from the Finnish Meteorological Institute's (FMI) open
-data service for locations in Scandinavia, with
-[Open-Meteo](https://open-meteo.com) as a fallback for other locations.
+The app reads its forecast from Pebble [plugins](https://developer.repebble.com/guides/plugins/preview/),
+for the weather locations set in the Pebble app (version 2.0 or later). Each reading (temperature,
+precipitation, wind, cloud cover, UV index, humidity, air pressure, snow and thunder) comes from the
+first of these that has it for the coming five days:
 
-Displayed data includes temperature, precipitation, wind speed and direction,
-cloud cover, UV index, relative humidity, air pressure, and sun conditions
-(golden hour, darkness, sunrise/sunset ticks).
+1. the weather plugin chosen in the Pebble app (for example an FMI plugin),
+2. the Pebble app's built-in weather plugin,
+3. the app's own plugin, which gets it from [Open-Meteo](https://open-meteo.com).
+
+Hours since yesterday's midnight that the chosen plugin doesn't have are filled in from the next
+ones. The app's own plugin also works out the sun times on the phone: sunrise and sunset, golden
+hour (the sun between -4° and +6°) and darkness (the sun below -18°). It serves them, like the
+weather, as `sae/location`, in the format of the weather plugins' `daily_sunrise`/`daily_sunset`.
+
+`npm test` runs the tests of the plugin and the merging (Node.js).
 
 ### Configuration
 
 The app is configurable via the Pebble phone app. Settings include displayed
-data layers per zoom level, units, date/time format, and up to five preset
-locations.
+data layers per zoom level, units, date/time format and the starting view.
+Locations are the Pebble app's weather locations (up to six); hold SELECT on the
+watch to switch between them.
