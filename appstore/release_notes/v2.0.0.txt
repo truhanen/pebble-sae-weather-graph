@@ -1,0 +1,8 @@
+- Requires Pebble app 2.0 or later
+- Weather from the weather provider chosen in the Pebble app, then the Pebble app's built-in weather, then Open-Meteo
+- Locations are the Pebble app's weather locations (up to six) instead of preset locations
+- Units follow the Pebble app's settings, or can be chosen for this app
+- Times follow the watch's 12h/24h setting
+- Wind in knots
+- Messages on the watch for a missing location permission or missing data
+- Collapsible sections and setup guides in the phone config screen
