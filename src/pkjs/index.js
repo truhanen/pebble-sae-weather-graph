@@ -2,14 +2,95 @@
 
 var Clay = require('pebble-clay');
 var clayConfig = require('./config');
+var systemUnits = require('./system-units');
+
+/* The Pebble app's units (preferences/units) as setting values, once read. */
+var systemSettings = null;
+/* Passed to the config page as clayConfig.meta.userData (Clay copies it when the page opens). */
+var clayUserData = { system: null };
+
 var clay = new Clay(clayConfig, function() {
   var clayConfig = this;
 
   clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
-    /* Section heading left padding */
+    /* Sections in the style of the Aika watchface's config page: each section is a Clay
+       section card whose heading bar folds it (one open at a time, all folded at first),
+       with a ▸/▾ mark before the title. Description texts are small and inset like Clay's
+       own components. */
     var style = document.createElement('style');
-    style.textContent = '.component-heading { padding-left: 8px; }';
+    style.textContent =
+      '.component-heading { cursor: pointer; background: #2b2b2b; margin: 0; padding: 8px;' +
+      ' border-top: 1px solid #000; -webkit-user-select: none; user-select: none; }' +
+      '.component-heading h1, .component-heading h2, .component-heading h3,' +
+      ' .component-heading h4, .component-heading h5, .component-heading h6 { margin: 0; }' +
+      '.component-heading:active { background: #3a3a3a; }' +
+      '.component.sae-collapsed { display: none !important; }' +
+      '.component-text { padding-left: 0.75rem !important; padding-right: 0.75rem !important;' +
+      ' box-sizing: border-box; }' +
+      '.component-text p { font-size: 0.8rem; line-height: 1.4; color: #bbb; margin: 0; }' +
+      '.component-text b { color: #fff; }';
     document.head.appendChild(style);
+
+    var groups = [];
+    Array.prototype.forEach.call(document.querySelectorAll('.component-heading'), function(heading) {
+      var target = heading.querySelector('[data-manipulator-target]') || heading.firstElementChild || heading;
+      var members = [];
+      for (var el = heading.nextElementSibling; el && !el.classList.contains('component-heading');
+           el = el.nextElementSibling) {
+        if (el.classList.contains('component') && !el.classList.contains('component-submit')) members.push(el);
+      }
+      groups.push({ heading: heading, target: target, label: target.textContent.trim(), members: members });
+    });
+    var openIndex = -1;
+    function applySections() {
+      groups.forEach(function(grp, i) {
+        var open = i === openIndex;
+        grp.target.innerHTML = (open ? '\u25BE ' : '\u25B8 ') + grp.label;
+        grp.members.forEach(function(m) { m.classList.toggle('sae-collapsed', !open); });
+      });
+    }
+    groups.forEach(function(grp, i) {
+      grp.heading.addEventListener('click', function() {
+        openIndex = openIndex === i ? -1 : i;
+        applySections();
+      });
+    });
+    applySections();
+
+    /* With "Use the Pebble app's units" on, hide the app's own choices and
+       say what the Pebble app has set. */
+    var system = (clayConfig.meta && clayConfig.meta.userData && clayConfig.meta.userData.system) || {};
+    var LABELS = {
+      TEMP_UNIT: ['°C', '°F'],
+      WIND_UNIT: ['m/s', 'km/h', 'mph', 'knots'],
+      PRECIP_UNIT: ['mm', 'inch'],
+      PRESSURE_UNIT: ['hPa', 'inHg', 'mmHg', 'bar']
+    };
+    function current(keys) {
+      var parts = [];
+      keys.forEach(function(key) {
+        if (system[key] !== undefined && LABELS[key][system[key]]) parts.push(LABELS[key][system[key]]);
+      });
+      return parts.length ? ' Now set there: <b>' + parts.join(', ') + '</b>.' : '';
+    }
+    function bindSystemSwitch(switchKey, helpId, keys) {
+      var sw = clayConfig.getItemByMessageKey(switchKey);
+      var help = clayConfig.getItemById(helpId);
+      if (!sw) return;
+      if (help) help.set(help.get() + current(keys));
+      function refresh() {
+        var on = !!sw.get();
+        keys.forEach(function(key) {
+          var item = clayConfig.getItemByMessageKey(key);
+          if (item) { if (on) item.hide(); else item.show(); }
+        });
+        if (help) { if (on) help.show(); else help.hide(); }
+      }
+      sw.on('change', refresh);
+      refresh();
+    }
+    bindSystemSwitch('USE_SYSTEM_UNITS', 'SYSTEM_UNITS_HELP',
+      ['TEMP_UNIT', 'WIND_UNIT', 'PRECIP_UNIT', 'PRESSURE_UNIT']);
 
     /* Inline layout for cache max age input */
     var cacheItem = clayConfig.getItemByMessageKey('CACHE_MAX_AGE_HOURS');
@@ -122,20 +203,25 @@ var clay = new Clay(clayConfig, function() {
         if (scrollContainer) {
           scrollContainer.style.cssText += 'overflow-y:auto;' +
             'height:calc(100vh - ' + btnH + 'px);' +
-            'box-sizing:border-box;display:block;';
+            'box-sizing:border-box;display:block;' +
+            /* Clay's body side padding (zeroed above), so the section cards keep their margin */
+            'padding-left:0.75rem;padding-right:0.75rem;padding-bottom:0.7rem;';
         }
       }, 0);
     }
   });
-});
+}, { userData: clayUserData });
 
 function getDefaultClaySettings() {
   var defaults = {};
-  clayConfig.forEach(function(item) {
-    if (item && item.messageKey !== undefined && item.defaultValue !== undefined) {
-      defaults[item.messageKey] = item.defaultValue;
-    }
-  });
+  (function collect(items) {
+    items.forEach(function(item) {
+      if (item && item.type === 'section') { collect(item.items || []); return; }
+      if (item && item.messageKey !== undefined && item.defaultValue !== undefined) {
+        defaults[item.messageKey] = item.defaultValue;
+      }
+    });
+  })(clayConfig);
   return defaults;
 }
 
@@ -150,13 +236,13 @@ function getClaySettingsWithDefaults() {
   var merged = {};
   Object.keys(defaults).forEach(function(key) { merged[key] = defaults[key]; });
   Object.keys(stored).forEach(function(key) { merged[key] = stored[key]; });
-  return merged;
+  return systemUnits.apply(merged, systemSettings);
 }
 
 function normalizeSettingValue(key, value) {
   if (key.indexOf('SHOW_') === 0) return value ? 1 : 0;
   if (key === 'TEMP_UNIT' || key === 'WIND_UNIT' || key === 'PRECIP_UNIT' ||
-      key === 'PRESSURE_UNIT' || key === 'TIME_FORMAT' || key === 'DATE_FORMAT' ||
+      key === 'PRESSURE_UNIT' || key === 'DATE_FORMAT' ||
       key === 'STARTUP_VIEW' || key === 'IDLE_EXIT_SEC') return parseInt(value, 10) || 0;
   if (key === 'CACHE_MAX_AGE_HOURS') return String(value);
   return value;
@@ -170,7 +256,7 @@ function estimateTupleBytes(key, value) {
 function buildSettingsSyncBatches(settings) {
   var keys = [
     'TEMP_UNIT', 'WIND_UNIT', 'PRECIP_UNIT', 'PRESSURE_UNIT',
-    'TIME_FORMAT', 'DATE_FORMAT', 'STARTUP_VIEW', 'IDLE_EXIT_SEC', 'CACHE_MAX_AGE_HOURS',
+    'DATE_FORMAT', 'STARTUP_VIEW', 'IDLE_EXIT_SEC', 'CACHE_MAX_AGE_HOURS',
     'SHOW_CLOUD_Z1', 'SHOW_CLOUD_Z5', 'SHOW_PRECIP_Z1', 'SHOW_PRECIP_Z5',
     'SHOW_WEATHER_IND_Z1', 'SHOW_WEATHER_IND_Z5', 'SHOW_HUMIDITY_Z1', 'SHOW_HUMIDITY_Z5',
     'SHOW_WIND_Z1', 'SHOW_WIND_Z5', 'SHOW_UV_Z1', 'SHOW_UV_Z5',
@@ -355,6 +441,11 @@ function update(force) {
 Pebble.addEventListener('ready', function () {
   console.log('PebbleKit JS ready');
   requestSettingsSync('ready');
+  systemUnits.subscribe(function (values) {
+    systemSettings = values;
+    clayUserData.system = values;
+    requestSettingsSync('system units');
+  });
   weather = new Weather(function () { update(false); });
   weather.start();
 });
@@ -367,8 +458,10 @@ Pebble.addEventListener('ready', function () {
 Pebble.addEventListener('showConfiguration', function () {
   Pebble.sendAppMessage({ CFG_OPEN: 1 });
 });
-Pebble.addEventListener('webviewclosed', function () {
+Pebble.addEventListener('webviewclosed', function (e) {
   Pebble.sendAppMessage({ CFG_OPEN: 0 }); /* resume idle (also on cancel) */
+  /* Clay sent the page's own unit choices; send the ones in effect (the Pebble app's, if chosen). */
+  if (e && e.response) requestSettingsSync('config');
 });
 
 Pebble.addEventListener('appmessage', function (e) {

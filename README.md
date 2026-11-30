@@ -34,3 +34,7 @@ The app is configurable via the Pebble phone app. Settings include displayed
 data layers per zoom level, units, date/time format and the starting view.
 Locations are the Pebble app's weather locations (up to six); hold SELECT on the
 watch to switch between them.
+
+By default the units (temperature, wind, precipitation, air pressure) follow the Pebble
+app's settings (`preferences/units`); a switch on the configuration page turns this off to
+choose them for this app only. Times always follow the watch's 12h/24h setting.

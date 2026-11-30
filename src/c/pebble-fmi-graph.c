@@ -13,7 +13,7 @@
 typedef struct {
   int version;
   int temp_unit;         /* 0=Celsius, 1=Fahrenheit */
-  int wind_unit;         /* 0=m/s, 1=km/h, 2=mph */
+  int wind_unit;         /* 0=m/s, 1=km/h, 2=mph, 3=knots */
   int precip_unit;       /* 0=mm, 1=inch */
   int pressure_unit;     /* 0=hPa, 1=inHg, 2=mmHg, 3=bar */
   uint8_t show_cloud_z1;
@@ -36,7 +36,7 @@ typedef struct {
   uint8_t show_golden_hour_z5;
   uint8_t show_darkness_z1;
   uint8_t show_darkness_z5;
-  int time_format;       /* 0=24h, 1=12h */
+  int time_format;       /* unused: times follow the watch's 12h/24h setting */
   int date_format;       /* 0=DD.MM., 1=MM/DD */
   float cache_max_age_hours; /* hours before cached forecast is stale */
   int startup_view;      /* 0=1-day, 1=5-day, 2=last_viewed */
@@ -530,12 +530,6 @@ static void prv_inbox_received(DictionaryIterator *iter, void *ctx) {
   HANDLE_TOGGLE(SHOW_DARKNESS_Z1,     show_darkness_z1);
   HANDLE_TOGGLE(SHOW_DARKNESS_Z5,     show_darkness_z5);
 #undef HANDLE_TOGGLE
-  Tuple *tf_t = dict_find(iter, MESSAGE_KEY_TIME_FORMAT);
-  if (tf_t) {
-    s_settings.time_format = (tf_t->type == TUPLE_CSTRING)
-      ? atoi(tf_t->value->cstring) : (int)tf_t->value->int32;
-    prv_save_settings(); layer_mark_dirty(s_graph_layer);
-  }
   Tuple *df_t = dict_find(iter, MESSAGE_KEY_DATE_FORMAT);
   if (df_t) {
     s_settings.date_format = (df_t->type == TUPLE_CSTRING)
@@ -783,7 +777,15 @@ static void prv_inbox_dropped(AppMessageResult reason, void *ctx) {
 static int prv_wind_conv(int ms) {
   if (s_settings.wind_unit == 1) return ms * 36 / 10;   /* km/h */
   if (s_settings.wind_unit == 2) return ms * 2237 / 1000; /* mph */
+  if (s_settings.wind_unit == 3) return ms * 1944 / 1000; /* knots */
   return ms;  /* m/s */
+}
+
+static const char *prv_wind_unit_label(void) {
+  if (s_settings.wind_unit == 1) return "km/h";
+  if (s_settings.wind_unit == 2) return "mph";
+  if (s_settings.wind_unit == 3) return "kn";
+  return "m/s";
 }
 
 static const char *prv_pressure_unit_label(void) {
@@ -827,7 +829,7 @@ static const char *prv_compass(uint8_t dir_byte) {
 
 /* Format hour for x-axis label: "14" (24h) or "2p" (12h) */
 static void prv_fmt_hour(char *buf, int sz, int h24) {
-  if (s_settings.time_format == 0) {
+  if (clock_is_24h_style()) {
     snprintf(buf, sz, "%02d", h24);
   } else {
     int h12 = h24 % 12; if (h12 == 0) h12 = 12;
@@ -837,7 +839,7 @@ static void prv_fmt_hour(char *buf, int sz, int h24) {
 
 /* Format HH:MM for popup: "17:06" (24h) or "5:06p" (12h) */
 static void prv_fmt_hhmm(char *buf, int sz, int h24, int min) {
-  if (s_settings.time_format == 0) {
+  if (clock_is_24h_style()) {
     snprintf(buf, sz, "%02d:%02d", h24, min);
   } else {
     int h12 = h24 % 12; if (h12 == 0) h12 = 12;
@@ -856,7 +858,7 @@ static void prv_fmt_date(char *buf, int sz, int dd, int mm) {
 
 /* Format popup header hour: "Mon 14:00" (24h) or "Mon 2PM" (12h) */
 static void prv_fmt_hdr(char *buf, int sz, const char *day, int h24) {
-  if (s_settings.time_format == 0) {
+  if (clock_is_24h_style()) {
     snprintf(buf, sz, "%s %02d:00", day, h24);
   } else {
     int h12 = h24 % 12; if (h12 == 0) h12 = 12;
@@ -1246,7 +1248,7 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
     }
     wind_max_spd_ms = ((wind_max_spd_ms + 4) / 5) * 5;
     int wind_min_step = (s_settings.wind_unit == 1) ? 20 :
-                        (s_settings.wind_unit == 2) ? 10 : 5;
+                        (s_settings.wind_unit >= 2) ? 10 : 5;
     wind_max_disp = prv_wind_conv(wind_max_spd_ms);
     wind_step = prv_nice_scale(wind_max_disp, 4, wind_min_step, &wind_max_disp);
     const int wind_top = wind_top_y;
@@ -1435,8 +1437,7 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
     DRAW_SHADOWED("0", f_medium, GRect(w - 30, wbot - 16, 28, 18),
                   GTextOverflowModeWordWrap, GTextAlignmentRight);
     if (wind_scale_top_y >= 0) {
-      const char *wlbl = (s_settings.wind_unit == 1) ? "km/h" :
-                         (s_settings.wind_unit == 2) ? "mph" : "m/s";
+      const char *wlbl = prv_wind_unit_label();
       DRAW_SHADOWED(wlbl, f_tiny, GRect(w - 26, wind_scale_top_y - 25, 26, 12),
                     GTextOverflowModeWordWrap, GTextAlignmentRight);
     }
@@ -1839,8 +1840,7 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
     /* Wind: "spd-gust" range in value column, unit + arrow */
     if (abs_i < s_wind_count && s_wind_speed[abs_i] != 255) {
       int spd_disp = prv_wind_conv((int)s_wind_speed[abs_i]);
-      const char *wunit = (s_settings.wind_unit == 1) ? "km/h" :
-                          (s_settings.wind_unit == 2) ? "mph" : "m/s";
+      const char *wunit = prv_wind_unit_label();
       char val[12];
       bool has_gust = (abs_i < s_wind_gust_count && s_wind_gust[abs_i] != 255);
       int gust_disp = has_gust ? prv_wind_conv((int)s_wind_gust[abs_i]) : spd_disp;
@@ -2002,7 +2002,7 @@ static void prv_graph_update(Layer *layer, GContext *ctx) {
     time_t now_t = time(NULL);
     struct tm *lt = localtime(&now_t);
     char tstr[8];
-    if (s_settings.time_format == 0) {
+    if (clock_is_24h_style()) {
       strftime(tstr, sizeof(tstr), "%H:%M", lt);
     } else {
       int h12 = lt->tm_hour % 12; if (h12 == 0) h12 = 12;

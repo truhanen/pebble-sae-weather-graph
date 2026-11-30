@@ -10,7 +10,7 @@
 # TEMP_UNIT (10015): 0 = Celsius, 1 = Fahrenheit
 CFG_TEMP_UNIT ?= 0
 
-# WIND_UNIT (10016): 0 = m/s, 1 = km/h, 2 = mph
+# WIND_UNIT (10016): 0 = m/s, 1 = km/h, 2 = mph, 3 = knots
 CFG_WIND_UNIT ?= 0
 
 # PRECIP_UNIT (10017): 0 = mm, 1 = inch
@@ -21,9 +21,6 @@ CFG_PRESSURE_UNIT ?= 0
 
 # DATE_FORMAT (10042): 0 = dd.mm., 1 = mm/dd
 CFG_DATE_FORMAT ?= 0
-
-# TIME_FORMAT (10041): 0 = 24h, 1 = 12h (am/pm)
-CFG_TIME_FORMAT ?= 0
 
 # STARTUP_VIEW (10050): 0 = 1-day, 1 = 5-day, 2 = last viewed
 CFG_STARTUP_VIEW ?= 1
@@ -62,7 +59,6 @@ EMULATOR_CONFIG_INT_PAIRS_DEFAULT = \
 	10017=$(CFG_PRECIP_UNIT) \
 	10054=$(CFG_PRESSURE_UNIT) \
 	10042=$(CFG_DATE_FORMAT) \
-	10041=$(CFG_TIME_FORMAT) \
 	10050=$(CFG_STARTUP_VIEW) \
 	10051=$(CFG_IDLE_EXIT_SEC) \
 	10049=$(CFG_CACHE_MAX_AGE_HOURS) \
