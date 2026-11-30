@@ -7,8 +7,9 @@
 # The release notes come from appstore/release_notes/v<version>.txt, the version being
 # package.json's "version"; the script stops if that file is missing or empty.
 #
-# Runs the offline tests, then `pebble publish --non-interactive`, which builds the
-# .pbw and uploads it. The listing fields come from appstore/:
+# Runs the offline tests, builds the .pbw, then uploads it with `pebble publish --non-interactive
+# --pbw`. With --pbw, pebble publish doesn't run the emulator, so it records no GIF or
+# screenshots: the listing keeps its screenshots. The listing fields come from appstore/:
 #   title.txt -> --name, description.txt -> --description, source_url.txt -> --source,
 #   icon-80.png / icon-144.png -> --icon-small / --icon-large.
 # They're used only when the appstore has no app with this UUID yet (the first publish);
@@ -45,6 +46,7 @@ read_field() {
 }
 
 version=$(node -p 'require("./package.json").version')
+pbw="build/$(node -p 'require("./package.json").name').pbw"
 notes_file="release_notes/v$version.txt"
 [[ -f appstore/$notes_file ]] || {
   echo "appstore/$notes_file is missing: write the release notes for $version there first" >&2
@@ -53,6 +55,7 @@ notes_file="release_notes/v$version.txt"
 notes=$(read_field "$notes_file")
 
 cmd=(pebble publish --non-interactive
+  --pbw "$pbw"
   --release-notes "$notes"
   --name "$(read_field title.txt)"
   --description "$(read_field description.txt)"
@@ -68,4 +71,5 @@ if [[ -n $dry_run ]]; then
 fi
 
 npm test
+pebble build
 "${cmd[@]}"
