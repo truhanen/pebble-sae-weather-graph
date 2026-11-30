@@ -20,6 +20,16 @@ var DEBOUNCE_MS = 300;
 
 var TIER_NAMES = ['preferred', 'built-in', 'app'];
 
+/**
+ * console.log with non-ASCII characters escaped: `pebble logs` cuts long lines at a byte limit and
+ * crashes when the cut splits a UTF-8 character (place names like "Jyväskylä").
+ */
+function log(message) {
+  console.log(String(message).replace(/[^\x00-\x7f]/g, function (c) {
+    return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4);
+  }));
+}
+
 function Weather(onChange) {
   this.onChange = onChange;
   this.tiers = [newTier(), newTier(), newTier()];
@@ -57,7 +67,7 @@ Weather.prototype.findPlugins = function () {
   try {
     plugins = Pebble.enumeratePlugins() || [];
   } catch (e) {
-    console.log('enumeratePlugins failed: ' + e);
+    log('enumeratePlugins failed: ' + e);
   }
   var self = this;
   function serves(plugin, category, item) {
@@ -70,7 +80,7 @@ Weather.prototype.findPlugins = function () {
     if (uuid.indexOf(BUILTIN_PREFIX) === 0 && serves(plugin, 'weather', 'location')) self.builtinUuid = uuid;
     if (serves(plugin, 'sae', 'location')) self.ownUuid = uuid;
   });
-  console.log('Plugins: ' + plugins.map(function (p) { return p.name + ' ' + p.uuid; }).join(', '));
+  log('Plugins: ' + plugins.map(function (p) { return p.name + ' ' + p.uuid; }).join(', '));
 };
 
 Weather.prototype.subscribe = function (index, config) {
@@ -81,14 +91,14 @@ Weather.prototype.subscribe = function (index, config) {
     tier.envelope = envelope;
     tier.error = null;
     tier.settled = true;
-    console.log('Tier ' + TIER_NAMES[index] + ': ' + (envelope.instances || []).length + ' location(s) from ' +
+    log('Tier ' + TIER_NAMES[index] + ': ' + (envelope.instances || []).length + ' location(s) from ' +
       envelope.pluginUuid);
     self.afterTierData(index);
   };
   config.onError = function (err) {
     tier.error = (err && err.code) || 'UNKNOWN';
     tier.settled = true;
-    console.log('Tier ' + TIER_NAMES[index] + ' error: ' + tier.error + ' ' + ((err && err.message) || ''));
+    log('Tier ' + TIER_NAMES[index] + ' error: ' + tier.error + ' ' + ((err && err.message) || ''));
     self.afterTierData(index);
   };
   try {
@@ -96,7 +106,7 @@ Weather.prototype.subscribe = function (index, config) {
   } catch (e) {
     tier.error = 'UNKNOWN';
     tier.settled = true;
-    console.log('Subscribing to tier ' + TIER_NAMES[index] + ' failed: ' + e);
+    log('Subscribing to tier ' + TIER_NAMES[index] + ' failed: ' + e);
     return null;
   }
 };
@@ -117,7 +127,7 @@ Weather.prototype.afterTierData = function (index) {
     t2.skipped = true;
     t2.envelope = null;
     this.unsubscribe(1);
-    console.log('Tier preferred is the built-in plugin; dropping tier built-in');
+    log('Tier preferred is the built-in plugin; dropping tier built-in');
   }
   if (index !== 2) this.updateAppProperties();
   this.changed();
@@ -145,17 +155,20 @@ Weather.prototype.updateAppProperties = function () {
   var t1 = this.tiers[0];
   var t2 = this.tiers[1];
   if (!t1.settled || !(t2.settled || t2.skipped)) return;
+  var locations = this.locations();
+  // With no locations known yet (say, location permission still pending), keep asking for all.
+  if (!locations.length) return;
   var earlier = this.envelopes().slice(0, 2);
   var now = Date.now();
   var missing = [];
-  this.locations().forEach(function (location) {
+  locations.forEach(function (location) {
     merge.missingFor(earlier, location.id, now).forEach(function (name) {
       if (missing.indexOf(name) < 0) missing.push(name);
     });
   });
   var props = this.appPropertiesFor(missing);
   if (props.slice().sort().join(',') !== this.appProps.slice().sort().join(',')) {
-    console.log('App plugin now serves: ' + (missing.join(', ') || 'sun times only'));
+    log('App plugin now serves: ' + (missing.join(', ') || 'sun times only'));
     this.subscribeApp(props);
   }
 };
@@ -185,14 +198,14 @@ Weather.prototype.subscribeLocations = function () {
         self.prefError = null;
         if (!changed) return;
         try { localStorage.setItem(APP_LOCATIONS_KEY, JSON.stringify(list)); } catch (e) { /* not essential */ }
-        console.log('Weather locations: ' + list.map(function (l) { return l.name; }).join(', '));
+        log('Weather locations: ' + list.map(function (l) { return l.name; }).join(', '));
         // Ask the app's plugin again, so it serves the new list.
         if (self.tiers[2].settled) self.subscribeApp(self.appProps);
         self.changed();
       },
       onError: function (err) {
         self.prefError = (err && err.code) || 'UNKNOWN';
-        console.log('Weather locations error: ' + self.prefError);
+        log('Weather locations error: ' + self.prefError);
         self.changed();
       },
     });
@@ -272,7 +285,7 @@ Weather.prototype.message = function (id) {
     var used = {};
     Object.keys(merged.sources).forEach(function (key) { used[key] = TIER_NAMES[merged.sources[key]]; });
     if (merged.sun) used.sun = TIER_NAMES[merged.sun.tier];
-    console.log('Sources for ' + (merged.name || id) + ': ' + JSON.stringify(used));
+    log('Sources for ' + (merged.name || id) + ': ' + JSON.stringify(used));
   }
   return msg;
 };

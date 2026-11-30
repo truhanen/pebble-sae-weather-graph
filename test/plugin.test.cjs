@@ -94,3 +94,15 @@ test('Open-Meteo down: sun times are still served, hourly weather is left out', 
   assert.ok(!p.hourly_temperature);
   assert.ok(p.daily_sunrise);
 });
+
+test('numericValues carry min and max as a pair, as the phone app requires', async () => {
+  const plugin = load({ now: NOW, fetch: fetchReturning(OM), locations: [HELSINKI] });
+  const { data } = await plugin.request({ category: 'sae', item: 'location' });
+  const p = data.instances[0].properties;
+  assert.ok(p.hourly_uv_index, 'UV is served');
+  for (const [name, property] of Object.entries(p)) {
+    const numeric = property.numericValue || (property.series && property.series.numericValue);
+    if (!numeric) continue;
+    assert.strictEqual('min' in numeric, 'max' in numeric, name + ': min and max come as a pair');
+  }
+});

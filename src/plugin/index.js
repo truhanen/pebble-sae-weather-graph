@@ -41,7 +41,8 @@ var HOURLY = {
   hourly_cloud_cover: { om: 'cloud_cover', unit: '%', min: 0, max: 100 },
   hourly_humidity: { om: 'relative_humidity_2m', unit: '%', min: 0, max: 100 },
   hourly_pressure: { om: 'pressure_msl', unit: 'hPa' },
-  hourly_uv_index: { om: 'uv_index', min: 0 },
+  // No min without max: the phone app drops a numericValue that has only one of them.
+  hourly_uv_index: { om: 'uv_index' },
   hourly_condition_code: { om: 'weather_code', text: conditionCode },
   hourly_thunder: { om: 'weather_code', flag: isThunder },
 };

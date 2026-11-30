@@ -36,3 +36,15 @@ test('the header shows the current location by its place name only', () => {
   assert.strictEqual(w.message('cur').LOCATION_NAME, 'Jyväskylä');
   assert.strictEqual(w.locations()[0].name, 'Current (Jyväskylä)');
 });
+
+test('with no locations known, the app plugin keeps serving everything', () => {
+  const w = new Weather(() => {});
+  w.appProps = ['name', 'hourly_temperature'];
+  w.tiers[0].settled = true;
+  w.tiers[1].settled = true;
+  w.tiers[0].error = 'PERMISSION_DENIED';
+  let resubscribed = false;
+  w.subscribeApp = () => { resubscribed = true; };
+  w.updateAppProperties();
+  assert.strictEqual(resubscribed, false);
+});
