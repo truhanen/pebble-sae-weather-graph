@@ -1,0 +1,2 @@
+- Configurable auto-exit after idle seconds
+- Thicker thunder/snow range indicator line

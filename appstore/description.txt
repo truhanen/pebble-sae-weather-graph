@@ -1,0 +1,40 @@
+Highly informative weather forecast graph for Pebble Time 2. The only weather app you'll ever need!
+
+Sää [ˈs̠æː] is Finnish for weather. Sae is Finnish for rain. The app works globally.
+
+The graphs of the different metrics are organized so that there's as little as possible overlap between them. E.g., precipitation rate & humidity scales are inverted, because they're typically inversely proportional to temperature. Precipitation rate visualized as "rainfall" also looks very natural.
+
+Displays 10 days of hourly values for:
+- Temperature, day's min/max
+- Precipitation
+- Thunder
+- Wind speed, gust speed, direction
+- Cloud cover level
+- Relative humidity
+- Air pressure
+- UV index
+- Sunrise/sunset times
+- Golden hours
+- Dark hours
+
+App controls:
+- Step forward/backward: press down/up
+- Toggle zoom: press select
+- Select location: long press select
+- View hourly values: touch the screen
+
+Data sources (needs Pebble app 2.0 or later):
+- The weather provider chosen in the Pebble app (Settings → Weather → Weather provider), e.g. FMI Weather in Finland and nearby
+- The Pebble app's built-in weather, for readings the provider doesn't have
+- Open-Meteo for the rest
+Sun times are worked out on the phone.
+
+Locations are the weather locations set up in the Pebble app (up to six).
+
+Configuration options:
+- Units: follow the Pebble app's units, or choose them for this app
+- Date format; times follow the watch's 12h/24h setting
+- Data selection for the 1-day and 5-day views
+- Starting view, idle auto-exit, cache age
+
+Open source. Or open slop. The app is 99% vibe coded.

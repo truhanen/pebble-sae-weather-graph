@@ -45,6 +45,12 @@ install_cloudpebble:
 clean:
 	pebble clean
 
+# Publish to the Pebble appstore (listing from appstore/; see scripts/publish.sh)
+# e.g. make publish ARGS='--is-published' (release notes: appstore/release_notes/v<version>.txt)
+.PHONY: publish
+publish:
+	scripts/publish.sh $(ARGS)
+
 # Take screenshots and generate GIFs for the app store page
 .PHONY: create_screenshots
 create_screenshots:

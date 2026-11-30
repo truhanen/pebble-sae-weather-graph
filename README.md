@@ -10,6 +10,10 @@ Pebble watch app for viewing weather forecasts as a scrollable graph.
 
 The project uses _Makefile_ to define common build routines.
 
+`scripts/publish.sh` (or `make publish ARGS=...`) publishes to the Pebble appstore, with the
+release notes from `appstore/release_notes/v<version>.txt`; the listing material is in
+`appstore/` (see its README).
+
 ### Weather data
 
 The app reads its forecast from Pebble [plugins](https://developer.repebble.com/guides/plugins/preview/),

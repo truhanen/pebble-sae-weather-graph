@@ -1,0 +1,2 @@
+- Added air pressure
+- Fixed earlier settings not syncing to updated app

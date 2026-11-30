@@ -1,0 +1,2 @@
+- Enable backlight on interaction
+- Fix current moment not inside 1-day view on app open

@@ -1,0 +1,2 @@
+- Show cached values on startup, then refresh
+- Configurable cache invalidation time

@@ -1,0 +1,1 @@
+- Emphasize day boundary in zoomed in view

@@ -1,0 +1,2 @@
+- Fix data not loading after preset location switch
+- Show save button all the time in phone config screen

@@ -1,0 +1,1 @@
+- Fixed phone configuration screen save button
